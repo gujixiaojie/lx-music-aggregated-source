@@ -1,7 +1,7 @@
 /*!
  * @name 多源聚合音源
  * @description 五平台多线路并发取链，无 eval 纯静态，桌面/移动双端通用
- * @version 1.2.0
+ * @version 1.3.0
  * @author doubao
  * @homepage https://lxmusic.toside.cn/
  */
@@ -193,6 +193,8 @@ const QUALITY_TANG_FIELD = {
   '320k': 'song_play_url_hq',
   '128k': 'song_play_url_standard',
 };
+// 落月 QQ：6=128k 8=320k 10=flac 11=hires 13=atmos 16=atmos_plus 14=master
+const QUALITY_VKEYS = { '128k': 6, '320k': 8, flac: 10, flac24bit: 11 };
 
 // 咪咕搜索式取链（稳定），同时作为 kw/kg 的同曲兜底
 const mgSearchProvider = {
@@ -245,6 +247,23 @@ function makeXinghaiProvider(id, backendSource) {
 
 const PROVIDERS = {
   tx: [
+    // 落月 QQ（api.vkeys.cn）—— 实测四档均直出 qqmusic 官方直链，冷启动约 0.5s
+    {
+      id: 'vkeys',
+      stable: true,
+      build(source, info, q) {
+        const id = getSongId(source, info);
+        const qv = QUALITY_VKEYS[q];
+        if (!id || !qv) return null;
+        return { url: `https://api.vkeys.cn/v2/music/tencent/geturl?mid=${encodeURIComponent(id)}&quality=${qv}` };
+      },
+      parse(resp) {
+        const b = resp.body;
+        if (!b || typeof b !== 'object' || !b.data) return null;
+        if (Number(b.code) !== 200 && Number(b.code) !== 0) return null;
+        return asUrl(b.data.url);
+      },
+    },
     {
       id: 'tang',
       stable: true,
