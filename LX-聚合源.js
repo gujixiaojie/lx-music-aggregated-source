@@ -1,7 +1,7 @@
 /*!
  * @name 多源聚合音源
  * @description 五平台多线路并发取链，无 eval 纯静态，桌面/移动双端通用
- * @version 1.3.0
+ * @version 1.3.1
  * @author doubao
  * @homepage https://lxmusic.toside.cn/
  */
@@ -195,6 +195,10 @@ const QUALITY_TANG_FIELD = {
 };
 // 落月 QQ：6=128k 8=320k 10=flac 11=hires 13=atmos 16=atmos_plus 14=master
 const QUALITY_VKEYS = { '128k': 6, '320k': 8, flac: 10, flac24bit: 11 };
+// 酷我官方 mobi.s：br 参数用 128kmp3 / 320kmp3 / 2000kflac
+// 实测无 320k 版权时降级到 128k，无 flac 版权时降级成 12 秒试听或 48k aac，故只接 128k/320k 两档
+const QUALITY_KW_OFFICIAL = { '128k': '128kmp3', '320k': '320kmp3' };
+const KW_OFFICIAL_SRC = 'kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk';
 
 // 咪咕搜索式取链（稳定），同时作为 kw/kg 的同曲兜底
 const mgSearchProvider = {
@@ -218,10 +222,10 @@ const mgSearchProvider = {
 
 // 星海自建后端（yy.kxwa.top）—— 稳定聚合接口，wy/kw/kg 首选
 const QUALITY_XH = { flac24bit: 'flac', flac: 'flac', '320k': '320k', '128k': '128k' };
-function makeXinghaiProvider(id, backendSource) {
+function makeXinghaiProvider(id, backendSource, stable) {
   return {
     id,
-    stable: true,
+    stable: stable === undefined ? true : stable,
     build(source, info, q) {
       const songmid = getSongId(source, info);
       const name = info.name || info.songname || info.songName || '';
@@ -356,7 +360,36 @@ const PROVIDERS = {
     },
   ],
   kw: [
-    makeXinghaiProvider('kw-xinghai', 'kw'),
+    // 酷我官方 mobi.s 取链 —— 无需签名（surl/url 由服务端签名），直出 car-er.kuwo.cn 正片直链
+    // 实测单次 0.05s 量级；服务端按节点偶发降级成 12 秒试听/异常码率，靠 duration+bitrate+format 三重校验拦掉并重试
+    {
+      id: 'kuwo-official',
+      stable: true,
+      retry: 3,
+      build(source, info, q) {
+        const id = getSongId(source, info);
+        const br = QUALITY_KW_OFFICIAL[q];
+        if (!id || !br) return null;
+        return { url: `http://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=${KW_OFFICIAL_SRC}&type=convert_url_with_sign&rid=${encodeURIComponent(id)}&br=${br}` };
+      },
+      parse(resp, info, quality) {
+        const b = resp.body;
+        if (!b || Number(b.code) !== 200 || !b.data) return null;
+        const d = b.data;
+        const url = asUrl(d.url) || asUrl(d.surl);
+        if (!url) return null;
+        const dur = Number(d.duration) || 0;
+        const bitrate = Number(d.bitrate) || 0;
+        const fmt = String(d.format || '').toLowerCase();
+        if (dur < 30) return null;                        // 试听片段
+        if (bitrate <= 0 || bitrate > 4000) return null;  // 异常码率（如 20201 加密容器）
+        if (quality === '128k' && bitrate < 100) return null;
+        if (['mp3', 'aac', 'm4a'].indexOf(fmt) < 0) return null;
+        return url;
+      },
+    },
+    // 星海后端作为兜底（非首选）：酷我官方取不到（如 flac 档）时才启用
+    makeXinghaiProvider('kw-xinghai', 'kw', false),
     {
       id: 'oiapi-search',
       search: true,
@@ -441,8 +474,12 @@ function isCooling(source, providerId) {
   return !!until && Date.now() < until;
 }
 
-function noteOk(source, providerId) {
-  memo.set(source, providerId);
+function memoKey(source, quality) {
+  return source + '|' + quality;
+}
+
+function noteOk(source, providerId, quality) {
+  memo.set(memoKey(source, quality), providerId);
   cooldown.delete(cdKey(source, providerId));
 }
 
@@ -458,7 +495,7 @@ function tryProvider(source, provider, info, quality, skipVerify, timeout) {
   const options = { method: built.method || 'GET', headers: { 'User-Agent': UA, ...(built.headers || {}) }, timeout: timeout || REQ_TIMEOUT };
   if (built.body !== undefined) options.body = built.body;
 
-  return http(url, options).then((resp) => {
+  const once = () => http(url, options).then((resp) => {
     let result = provider.parse ? provider.parse(resp, info, quality) : null;
     // 换歌快速路径：拿到 URL 直接返回，跳过验活（省一次网络往返）
     if (skipVerify) {
@@ -472,6 +509,11 @@ function tryProvider(source, provider, info, quality, skipVerify, timeout) {
     if (!result) return null;
     return verify(result).then((ok) => (ok ? result : null));
   }).catch(() => null);
+
+  // 同一线路内部重试：酷我等接口会按节点随机降级（试听片段/异常码率），重打一次即大概率拿到正片
+  const attempts = provider.retry || 1;
+  const loop = (n) => once().then((r) => ((r || n + 1 >= attempts) ? r : loop(n + 1)));
+  return loop(0);
 }
 
 // 逐个/受控并发跑 provider，返回首个成功 URL（单组内）
@@ -498,7 +540,7 @@ function raceList(source, list, info, quality, deadline, skipVerify) {
         tryProvider(source, provider, info, quality, skipVerify).then((url) => {
           active--;
           if (done) return;
-          if (url) { noteOk(source, provider.id); finish(url); }
+          if (url) { noteOk(source, provider.id, quality); finish(url); }
           else { noteFail(source, provider.id); pump(); }
         });
       }
@@ -549,7 +591,7 @@ function resolveMusic(source, info, quality) {
     const cached = cacheGet(key);
     if (cached) return Promise.resolve(cached);
 
-    const lastProviderId = memo.get(source);
+    const lastProviderId = memo.get(memoKey(source, q));
     const lastProvider = lastProviderId && providers.find((p) => p.id === lastProviderId);
     const deadline = Date.now() + TOTAL_TIMEOUT;
 
@@ -558,7 +600,7 @@ function resolveMusic(source, info, quality) {
     if (lastProvider) {
       return tryProvider(source, lastProvider, info, q, true, 2500).then((url) => {
         if (url) {
-          noteOk(source, lastProvider.id);
+          noteOk(source, lastProvider.id, q);
           cacheSet(key, url);
           return url;
         }
