@@ -1,7 +1,7 @@
 /*!
  * @name 多源聚合音源
  * @description 五平台多线路并发取链，无 eval 纯静态，桌面/移动双端通用
- * @version 1.3.1
+ * @version 1.4.0
  * @author doubao
  * @homepage https://lxmusic.toside.cn/
  */
@@ -198,6 +198,7 @@ const QUALITY_VKEYS = { '128k': 6, '320k': 8, flac: 10, flac24bit: 11 };
 // 酷我官方 mobi.s：br 参数用 128kmp3 / 320kmp3 / 2000kflac
 // 实测无 320k 版权时降级到 128k，无 flac 版权时降级成 12 秒试听或 48k aac，故只接 128k/320k 两档
 const QUALITY_KW_OFFICIAL = { '128k': '128kmp3', '320k': '320kmp3' };
+const QUALITY_KW_NXINXZ = { '128k': '128k', '320k': '320k', flac: 'flac' };
 const KW_OFFICIAL_SRC = 'kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk';
 
 // 咪咕搜索式取链（稳定），同时作为 kw/kg 的同曲兜底
@@ -265,6 +266,22 @@ const PROVIDERS = {
         const b = resp.body;
         if (!b || typeof b !== 'object' || !b.data) return null;
         if (Number(b.code) !== 200 && Number(b.code) !== 0) return null;
+        return asUrl(b.data.url);
+      },
+    },
+    // 落月 QQ 旧版取链（v1）：无 quality 参数，直接返回该曲最高可用直链，常带 flac
+    {
+      id: 'vkeys-link',
+      stable: true,
+      build(source, info, q) {
+        const id = getSongId(source, info);
+        if (!id) return null;
+        return { url: `https://api.vkeys.cn/music/tencent/song/link?mid=${encodeURIComponent(id)}` };
+      },
+      parse(resp) {
+        const b = resp.body;
+        if (!b || typeof b !== 'object' || !b.data) return null;
+        if (Number(b.code) !== 0 && Number(b.code) !== 200) return null;
         return asUrl(b.data.url);
       },
     },
@@ -386,6 +403,31 @@ const PROVIDERS = {
         if (quality === '128k' && bitrate < 100) return null;
         if (['mp3', 'aac', 'm4a'].indexOf(fmt) < 0) return null;
         return url;
+      },
+    },
+    // 念心后端（music.nxinxz.com）：302 直跳 car-er.kuwo.cn，320k 正片；部分曲目 flac 档给 nf/aac
+    {
+      id: 'kuwo-nxinxz',
+      build(source, info, q) {
+        const id = getSongId(source, info);
+        if (!id) return null;
+        const lv = QUALITY_KW_NXINXZ[q] || '320k';
+        return { url: `https://music.nxinxz.com/kw.php?id=${encodeURIComponent(id)}&level=${lv}&type=mp3`, noVerify: true };
+      },
+      parse() {
+        return null;
+      },
+    },
+    // 海棠后端（musicapi.haitangw.net）：同样是 302 直跳 car-er.kuwo.cn
+    {
+      id: 'kuwo-haitang',
+      build(source, info, q) {
+        const id = getSongId(source, info);
+        if (!id) return null;
+        return { url: `https://musicapi.haitangw.net/music/kw.php?id=${encodeURIComponent(id)}&type=mp3`, noVerify: true };
+      },
+      parse() {
+        return null;
       },
     },
     // 星海后端作为兜底（非首选）：酷我官方取不到（如 flac 档）时才启用
