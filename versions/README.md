@@ -1,15 +1,18 @@
-# 版本归档（出错回退用）
+# 版本归档（出错回退 / 固定版本用）
 
-每次发布新版前，将上一版 `lx-source.js` 原样归档到本目录，文件名统一为 `vX.Y.Z.js`（纯 ASCII，可直接做直链）。
+每次发布新版前，将上一版 `lx-source.js` 原样归档到本目录，文件名统一为 `vX.Y.Z.js`（纯 ASCII，可直接做直链）；发布后新版本也同步写入本目录。任何已有归档不可覆盖、改名或删除。
 
 ## 已归档
 
-| 版本 | 文件 | 字节 | 固定链接 |
-| --- | --- | --- | --- |
-| v1.5.0 | `versions/v1.5.0.js` | 26871 | https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/versions/v1.5.0.js |
-| v1.4.0 | `LX-聚合源.js`（仓库根目录） | 25119 | https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/LX-%E8%81%9A%E5%90%88%E6%BA%90.js |
-| v1.1.0 | 待补 | 18562 | — |
-| v1.3.0 | 待补 | 21256 | — |
+| 版本 | 文件 | 字节 | MD5 | SHA256 | 固定链接 |
+| --- | --- | --- | --- | --- | --- |
+| v1.5.1 | `versions/v1.5.1.js` | 27885 | `3a7a27b373d1966b0913bdbff84a8bdf` | `c079bf5374c466ef0a763fd2d674563cab9d15e2bfb03ed2e4373f9e2cac9058` | https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/versions/v1.5.1.js |
+| v1.5.0 | `versions/v1.5.0.js` | 26871 | `cf66dbdf200fa68e11cb359455959001` | `ff3431f79e29052c7fa8532c6cc1d7124f72bd7d128f0caea39db788ab7f0a89` | https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/versions/v1.5.0.js |
+| v1.4.0 | `versions/v1.4.0.js` | 25119 | `1d53177f948ddc01766a6610fd126830` | `9e7365a364c8ddd9630d5cb807900574974cee57a9e5e5c5dd662cbfff6fdc67` | https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/versions/v1.4.0.js |
+| v1.1.0 | 待补 | 18562 | — | — | — |
+| v1.3.0 | 待补 | 21256 | — | — | — |
+
+> v1.4.0 同时保留仓库根目录 `LX-聚合源.js`（同一内容的历史副本）。v1.1.0 / v1.3.0 见文末说明。
 
 ## 当前发布版（始终指向最新）
 
@@ -17,9 +20,22 @@
 https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/lx-source.js
 ```
 
+备用：
+
+```
+https://raw.githubusercontent.com/gujixiaojie/lx-music-aggregated-source/main/lx-source.js
+https://gh-proxy.org/raw.githubusercontent.com/gujixiaojie/lx-music-aggregated-source/main/lx-source.js
+```
+
 ## 回退方法
 
 把 LX Music 里的自定义源删掉，重新导入对应版本的链接即可。不用改其他东西，缓存（30 分钟）过了就生效。
+
+## v1.5.1 优化摘要
+
+- 移动端 HTTPS 兼容：网易云 `music.126.net`、酷我 `car-er.kuwo.cn` / `car-bj.kuwo.cn` 音频直链优先升级 HTTPS，验活失败自动回退 HTTP 原链；酷我官方取链接口改走 HTTPS。QQ 的 `ws.stream.qqmusic.qq.com` HTTPS 实测 503，未加入强制升级白名单。
+- 弱网/移动网络超时：`HEAD_TIMEOUT` 1500→4000ms、`TOTAL_TIMEOUT` 6000→12000ms、记忆快速路径超时 2500→4000ms。
+- 保留全部原有线路、缓存、记忆、冷却、降级逻辑；未删除或削弱任何线路。
 
 ## 关于 v1.1.0 / v1.3.0
 
