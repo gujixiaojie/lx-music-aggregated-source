@@ -1,9 +1,9 @@
 /*!
  * @name 多源聚合音源
- * @description 五平台多线路并发取链，无 eval 纯静态，桌面/移动双端通用；v1.5.0 新增网易云海棠/GDStudio/企街鸭线路
- * @version 1.5.0
+ * @description 五平台多线路并发取链，无 eval 纯静态，桌面/移动双端通用；v1.5.1 移动端 HTTPS 升级与超时容错优化
+ * @version 1.5.1
  * @author doubao
- * @homepage https://lxmusic.toside.cn/
+ * @homepage https://github.com/gujixiaojie/lx-music-aggregated-source
  */
 
 const { EVENT_NAMES, request, on, send, env } = globalThis.lx;
@@ -12,8 +12,8 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const HYW_KEY = '6C1F-53W0-GRKI-EVFG';
 
 const REQ_TIMEOUT = 8000;      // 单个 API 取址超时
-const HEAD_TIMEOUT = 1500;     // 音频验活超时（缩短，避免卡顿）
-const TOTAL_TIMEOUT = 6000;    // 单次取址总超时
+const HEAD_TIMEOUT = 4000;     // 音频验活超时（兼容移动网络延迟）
+const TOTAL_TIMEOUT = 12000;   // 单次取址总超时（兼容慢速移动网络）
 const CACHE_TTL = 30 * 60 * 1000;
 const COOLDOWN_MS = 60 * 1000;
 const MAX_CONCURRENCY = 3;     // 取址并发数
@@ -177,6 +177,29 @@ function verify(url) {
     }
     return null;
   }).catch(() => null);
+}
+
+// 移动端优先返回 HTTPS 音频直链；已知 HTTP 音频 CDN 自动升级，失败时回退原链接
+const HTTPS_AUDIO_SUFFIXES = ['car-er.kuwo.cn', 'car-bj.kuwo.cn', 'music.126.net'];
+function hostOf(url) {
+  const m = String(url || '').match(/^https?:\/\/([^\/?#]+)/i);
+  return m ? m[1].split(':')[0].toLowerCase() : '';
+}
+function upgradeHttps(url) {
+  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url) || /^https:\/\//i.test(url)) return url;
+  const host = hostOf(url);
+  for (let i = 0; i < HTTPS_AUDIO_SUFFIXES.length; i++) {
+    const suffix = HTTPS_AUDIO_SUFFIXES[i];
+    if (host === suffix || host.endsWith('.' + suffix)) return url.replace(/^http:/i, 'https:');
+  }
+  return url;
+}
+function verifyAudio(url) {
+  const upgraded = upgradeHttps(url);
+  if (upgraded !== url) {
+    return verify(upgraded).then((ok) => ok ? upgraded : verify(url).then((ok2) => ok2 ? url : null));
+  }
+  return verify(url);
 }
 
 // ---------------- Provider 定义 ----------------
@@ -431,7 +454,7 @@ const PROVIDERS = {
         const id = getSongId(source, info);
         const br = QUALITY_KW_OFFICIAL[q];
         if (!id || !br) return null;
-        return { url: `http://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=${KW_OFFICIAL_SRC}&type=convert_url_with_sign&rid=${encodeURIComponent(id)}&br=${br}` };
+        return { url: `https://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=${KW_OFFICIAL_SRC}&type=convert_url_with_sign&rid=${encodeURIComponent(id)}&br=${br}` };
       },
       parse(resp, info, quality) {
         const b = resp.body;
@@ -586,14 +609,14 @@ function tryProvider(source, provider, info, quality, skipVerify, timeout) {
     // 换歌快速路径：拿到 URL 直接返回，跳过验活（省一次网络往返）
     if (skipVerify) {
       if (built.noVerify) return url;
-      return result;
+      return upgradeHttps(result);
     }
     // 中转直链：验活通过后返回构造的中转地址
     if (built.noVerify) {
       return verify(url).then((ok) => (ok ? url : null));
     }
     if (!result) return null;
-    return verify(result).then((ok) => (ok ? result : null));
+    return verifyAudio(result).then((ok) => ok || null);
   }).catch(() => null);
 
   // 同一线路内部重试：酷我等接口会按节点随机降级（试听片段/异常码率），重打一次即大概率拿到正片
@@ -682,9 +705,9 @@ function resolveMusic(source, info, quality) {
     const deadline = Date.now() + TOTAL_TIMEOUT;
 
     // 换歌快速路径：上次成功的线路直接取链，跳过验活，最快只做一次 HTTP
-    // 短超时 2500ms，避免记忆线路网络抖动时卡死
+    // 短超时 4000ms，避免记忆线路网络抖动时卡死
     if (lastProvider) {
-      return tryProvider(source, lastProvider, info, q, true, 2500).then((url) => {
+      return tryProvider(source, lastProvider, info, q, true, 4000).then((url) => {
         if (url) {
           noteOk(source, lastProvider.id, q);
           cacheSet(key, url);
