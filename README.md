@@ -8,11 +8,17 @@ LX Music 无 eval 五平台聚合音源（QQ / 网易云 / 酷我 / 酷狗 / 咪
 https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/lx-source.js
 ```
 
-备用地址（主地址异常时按顺序尝试）：
+当前版本固定链接（立即生效，不等待分支缓存；当前为 v1.5.1）：
 
 ```
-https://raw.githubusercontent.com/gujixiaojie/lx-music-aggregated-source/main/lx-source.js
+https://cdn.jsdelivr.net/gh/gujixiaojie/lx-music-aggregated-source@main/versions/v1.5.1.js
+```
+
+备用地址（主地址异常或缓存未刷新时按顺序尝试）：
+
+```
 https://gh-proxy.org/raw.githubusercontent.com/gujixiaojie/lx-music-aggregated-source/main/lx-source.js
+https://raw.githubusercontent.com/gujixiaojie/lx-music-aggregated-source/main/lx-source.js
 ```
 
 ## 当前版本
@@ -50,4 +56,4 @@ https://raw.githubusercontent.com/gujixiaojie/lx-music-aggregated-source/main/ve
 
 ## 缓存提醒
 
-jsDelivr 首次访问新版本可能有几分钟缓存延迟；急用时把 `@main` 换成具体 commit SHA 或改用 `raw.githubusercontent.com` 备用地址即可绕过。
+jsDelivr `@main` 分支地址最长可能有约 12 小时缓存，GitHub raw `main` 约 5 分钟缓存。刚发布新版本后如果主地址仍返回旧版本，请改用上面的当前版本固定链接或 `versions/vX.Y.Z.js`，也可以把 `@main` 换成具体 commit SHA 立即绕过缓存。
