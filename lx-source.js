@@ -1,7 +1,7 @@
 /*!
  * @name 多源聚合音源
- * @description 五平台多线路并发取链，无 eval 纯静态，桌面/移动双端通用；v1.5.1 移动端 HTTPS 升级与超时容错优化
- * @version 1.5.1
+ * @description 五平台多线路并发取链，无 eval 纯静态，桌面/移动双端通用；v1.6.0 新增咪咕官方直链与汽水 Luna 全曲直连兜底
+ * @version 1.6.0
  * @author doubao
  * @homepage https://github.com/gujixiaojie/lx-music-aggregated-source
  */
@@ -244,6 +244,135 @@ const mgSearchProvider = {
   },
 };
 
+// 咪咕官方直链（128k PQ）：copyrightId -> resourceinfo 取 songId -> listen-url v2.4 取音频
+function durationSeconds(info) {
+  const m = String(info.interval || '').match(/^(\d+):(\d+)$/);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  const d = Number(info.duration) || 0;
+  if (!d) return 0;
+  return d > 10000 ? d / 1000 : d;
+}
+
+function arrayValues(value) {
+  if (Array.isArray(value)) return value;
+  const out = [];
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) out.push(value[keys[i]]);
+  }
+  return out;
+}
+
+const miguNativeProvider = {
+  id: 'migu-native',
+  stable: true,
+  async resolve(source, info, quality) {
+    if (quality !== '128k') return null;
+    const copyrightId = getSongId('mg', info);
+    if (!copyrightId) return null;
+    let songId = first(info, ['songId']);
+    if (!songId) {
+      const infoUrl = `https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do?resourceType=2&copyrightId=${encodeURIComponent(copyrightId)}`;
+      const infoResp = await http(infoUrl, { method: 'GET', headers: { 'User-Agent': UA }, timeout: 3500 });
+      const body = infoResp.body || {};
+      const rows = Array.isArray(body.resource) ? body.resource : [];
+      let row = null;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (r && String(r.copyrightId) === String(copyrightId)) { row = r; break; }
+      }
+      if (!row || !row.songId) return null;
+      if ((info.name || info.songname) && !checkMatch(row.songName || '', row.singer || '', info)) return null;
+      songId = String(row.songId);
+    }
+    const tone = 'PQ';
+    const playUrl = `https://app.c.nf.migu.cn/MIGUM2.0/strategy/listen-url/v2.4?netType=01&resourceType=2&songId=${encodeURIComponent(songId)}&toneFlag=${tone}`;
+    const playResp = await http(playUrl, {
+      method: 'GET',
+      headers: { 'User-Agent': 'okhttp/3.12.12', channel: '014000D' },
+      timeout: 4000,
+    });
+    const b = playResp.body || {};
+    if (String(b.code) !== '000000' || !b.data) return null;
+    if (b.data.audioFormatType && b.data.audioFormatType !== tone) return null;
+    return asUrl(b.data.url);
+  },
+};
+
+// 汽水 Luna 直连（全曲原档）：火山搜索 track_id -> seo_track 取 vid -> volcengine 票据取 original 音频
+const qishuiLunaProvider = {
+  id: 'qishui-luna',
+  stable: false,
+  async resolve(source, info, quality) {
+    if (quality === 'flac24bit') return null;
+    const name = info.name || info.songname || info.songName || '';
+    const singer = info.singer || info.artist || '';
+    if (!name || !singer) return null;
+    const kw = searchKeyword(info);
+    if (!kw) return null;
+    const searchUrl = `https://api-vehicle.volcengine.com/v2/search/type?keyword=${encodeURIComponent(kw)}&search_type=music&limit=5&real_offset=0&search_source=qishui`;
+    const searchResp = await http(searchUrl, { method: 'GET', headers: { 'User-Agent': UA, Accept: 'application/json' }, timeout: 3500 });
+    const list = searchResp.body && searchResp.body.data && searchResp.body.data.list;
+    if (!Array.isArray(list) || !list.length) return null;
+    const wantDur = durationSeconds(info);
+    let hit = null;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (!it || !it.item_id) continue;
+      const author = (it.author_info && it.author_info.name) || '';
+      if (!checkMatch(it.title || '', author, info)) continue;
+      if (wantDur) {
+        const dur = Number(it.duration) || 0;
+        if (dur && Math.abs(dur - wantDur) > Math.max(8, wantDur * 0.15)) continue;
+      }
+      hit = it;
+      break;
+    }
+    if (!hit) return null;
+    const seoUrl = `https://beta-luna.douyin.com/luna/h5/seo_track?track_id=${encodeURIComponent(String(hit.item_id))}&device_platform=web`;
+    const seoResp = await http(seoUrl, { method: 'GET', headers: { 'User-Agent': UA }, timeout: 3500 });
+    const seo = (seoResp.body && (seoResp.body.seo_track || seoResp.body)) || {};
+    const track = seo.track || {};
+    const vid = track.vid;
+    if (!vid) return null;
+    const ticketUrl = `https://api-vehicle.volcengine.com/v1/video/url?video_id=${encodeURIComponent(String(vid))}&codec_type=6&format_type=0`;
+    const ticketResp = await http(ticketUrl, {
+      method: 'GET',
+      headers: { 'User-Agent': 'okhttp/3.12.13', Accept: 'application/json' },
+      timeout: 4000,
+    });
+    const data = ticketResp.body && ticketResp.body.data;
+    if (!data) return null;
+    let model = data.video_model || data.videoModel;
+    if (typeof model === 'string') {
+      try { model = JSON.parse(model); } catch (e) { return null; }
+    }
+    if (!model) return null;
+    const fullDur = Number(data.video_duration || model.video_duration) || 0;
+    if (wantDur) {
+      if (!fullDur || Math.abs(fullDur - wantDur) > Math.max(8, wantDur * 0.15)) return null;
+    } else if (fullDur < 90) {
+      return null; // 排除 30s/60s 试听
+    }
+    const tracks = arrayValues(model.video_list);
+    const links = arrayValues(data.video_list);
+    if (!tracks.length || tracks.length !== links.length) return null;
+    let picked = null;
+    for (let pass = 0; pass < 2 && !picked; pass++) {
+      for (let i = 0; i < tracks.length; i++) {
+        const t = tracks[i] || {};
+        const u = links[i];
+        const url = u && asUrl(u.main_url || u.backup_url);
+        if (!url || t.encryption_method) continue;
+        if (pass === 0 && t.quality !== 'original') continue;
+        picked = url;
+        break;
+      }
+    }
+    return picked;
+  },
+};
+
 // 星海自建后端（yy.kxwa.top）—— 稳定聚合接口，wy/kw/kg 首选
 const QUALITY_XH = { flac24bit: 'flac', flac: 'flac', '320k': '320k', '128k': '128k' };
 function makeXinghaiProvider(id, backendSource, stable) {
@@ -275,6 +404,7 @@ function makeXinghaiProvider(id, backendSource, stable) {
 
 const PROVIDERS = {
   tx: [
+    qishuiLunaProvider,
     // 落月 QQ（api.vkeys.cn）—— 实测四档均直出 qqmusic 官方直链，冷启动约 0.5s
     {
       id: 'vkeys',
@@ -526,6 +656,7 @@ const PROVIDERS = {
     mgSearchProvider,
   ],
   kg: [
+    qishuiLunaProvider,
     makeXinghaiProvider('kg-xinghai', 'kg'),
     {
       id: 'kugou-playinfo',
@@ -551,7 +682,7 @@ const PROVIDERS = {
     },
     mgSearchProvider,
   ],
-  mg: [mgSearchProvider],
+  mg: [miguNativeProvider, mgSearchProvider, qishuiLunaProvider],
 };
 
 // ---------------- 缓存 / 记忆 / 冷却 ----------------
@@ -598,6 +729,19 @@ function noteFail(source, providerId) {
 
 // ---------------- 取址执行 ----------------
 function tryProvider(source, provider, info, quality, skipVerify, timeout) {
+  if (typeof provider.resolve === 'function') {
+    const onceResolve = () => Promise.resolve()
+      .then(() => provider.resolve(source, info, quality, timeout))
+      .then((result) => {
+        if (!result || typeof result !== 'string' || !/^https?:\/\//i.test(result)) return null;
+        if (skipVerify) return upgradeHttps(result);
+        return verifyAudio(result);
+      })
+      .catch(() => null);
+    const attempts = provider.retry || 1;
+    const loop = (n) => onceResolve().then((r) => ((r || n + 1 >= attempts) ? r : loop(n + 1)));
+    return loop(0);
+  }
   const built = provider.build(source, info, quality);
   if (!built) return Promise.resolve(null);
   const url = built.url;
